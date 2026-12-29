@@ -1,0 +1,402 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,longtable,array}
+\usepackage{graphicx}
+\usepackage[pdftitle={Self-rated health added to a blood-test mortality score},pdfauthor={Yitzchak Shmalo},hidelinks]{hyperref}
+\usepackage{microtype}
+\pagestyle{plain}
+\setlength{\tabcolsep}{3pt}
+\setlength{\emergencystretch}{2em}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}[proposition]{Lemma}
+\theoremstyle{definition}
+\newtheorem{example}[proposition]{Example}
+
+\newcommand{\E}{\mathrm{e}}
+\newcommand{\tw}{\textstyle\sum_i w_i}
+
+\title{Self-rated health added to a blood-test mortality score}
+\author{Yitzchak Shmalo\thanks{Einstein Institute of Mathematics and the Rachel and Selim Benin School of Computer Science and Engineering, The Hebrew University of Jerusalem, Jerusalem, Israel. Work done while in research partnership with Axia (BRAG Research Partnership).}}
+\date{27 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We add a five-level item of self-rated health to a mortality score built from blood tests, age and sex, and ask whether the log loss for later deaths falls. In NHANES 2007--10 the item lowered the log loss in all 512 subsets of nine laboratory inputs at 96 months (the subsets are fits to the same people; with equal weights 2 of the 512 gains clear a Bonferroni threshold). There is a common shift of the logit proportional to the item that improves every fitted model exactly when the weighted moment of the item against each model's residual is positive; an explicit family of per-person mixtures shows that this cannot be guaranteed for personalized models. On NHANES III the full-panel gain was $+0.002704$ nats (one-sided lower bound $+0.001031$, from a person bootstrap that ignores clustering). On NHANES 2011--14, with eight inputs, the gain at 56 months was $+0.001607$ nats (two-sided 95 percent interval $-0.000316$ to $+0.003530$); the equal-weight gain narrowly met the unadjusted one-sided criterion, the two-sided interval included zero, and at 60 months, after excluding 26 participants censored earlier, the equal-weight gain was $+0.001716$ nats with a one-sided lower bound of $-0.000283$. The 512 fits share people, so their agreement describes variation across model specifications and is not an independent replication. We list what is not shown.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+Self-rated health, a single question answered on a five-point scale, predicts death among older adults \cite{mossey1982}. The same association appears in a review of 27 community studies \cite{idler1997}, in a meta-analysis of the single general question \cite{desalvo2006} and, in NHANES data, after adjustment for cardiovascular risk scores and several biomarkers \cite{barger2016}. Scores built from routine blood tests are a second, quite different source of prognostic information. The phenotypic age of Levine et al.\ combines age with albumin, creatinine, glucose, C-reactive protein, lymphocyte percent, mean corpuscular volume, red cell distribution width, alkaline phosphatase and white cell count, and was derived in NHANES III \cite{levine2018}; open software that implements such scores is available \cite{kwon2021}. If both kinds of information are available, one wants to know how much the person's own rating adds to the laboratory score.
+
+The criterion here is log loss, a strictly proper scoring rule \cite{gneiting2007}. A gain in it concerns probabilistic forecasts rather than classification at a threshold, and it is the quantity that a recalibration of the logit moves most directly. The weighted moment of the residual against a chosen function of the inputs, which appears below as $s(p)$, is the quantity audited in multiaccuracy post-processing, where Kim, Ghorbani and Zou study the correction of a fixed predictor by its residual correlation with a class of functions \cite{kim2019}. The case needed here, a family of several fitted models and all of their mixtures, is a different one.
+
+We ask four things. First, for a frozen laboratory score, does adding the item reduce the log loss for deaths within a fixed horizon, and how robust is the reduction to the subset of laboratory inputs, to the cycles used for training and testing, and to the horizon? Second, a single common shift of the logit, proportional to the item, can be analyzed exactly, and the conditions under which it helps every model in a finite family, or every convex mixture of them, are sharp. Third, how does an adversarial personalized choice among the models behave? Fourth, what happens in cohorts that the base package did not use? The base package is the code and the 23 result tables for the first three questions in NHANES 2007--10 and 2015--16. It fits the 512 subsets of nine laboratory inputs with and without the item, scores 9,162 people of NHANES 2007--10 at 96 months and 4,226 people of 2015--16 at 24 months, and carries an analysis of matched pairs (Section~\ref{sec:pairs}); its availability is stated in the section on code and data.
+
+The central result on the theory side is Proposition~\ref{prop:mix} below. Informally: if each person may take any mixture of the fitted models, a common positive shift of the logit helps every such mixture exactly when the share $r$ of predicted probability that may vary by person is below a critical value $r^*=m_0/(m_0-m_1)$, where $m_0$ and $m_1$ are the smallest weighted moments of the item against the residual when the mixture is shared and when it is personal (defined in Section~\ref{sec:theory}). In the seven evaluations of Table~\ref{tab:shift}, $r^*$ lies between 0.42 and 0.85; with the item centered at its weighted mean, the critical share, written $r^*_c$, lies between 0.31 and 0.61.
+
+The analysis uses public NHANES files and the public-use linked mortality files of the National Center for Health Statistics \cite{nchsmort,nhanesc,nhanes3}. Section~\ref{sec:data} gives the data and models, Section~\ref{sec:results} the results in tables, Section~\ref{sec:theory} the theory, Section~\ref{sec:notshown} what is not shown, and Section~\ref{sec:open} five open problems. Derivations and numerical checks are in Appendix~\ref{app:proofs}. A table of notation closes the paper.
+
+\section{Data and models}\label{sec:data}
+
+\subsection{Cohorts and outcome}\label{sec:cohorts}
+\hypertarget{def:sec_cohorts}{}\phantomsection\label{par:sec_cohorts}
+\phantomsection\label{par:cohorts}
+
+Laboratory values, the health item and follow-up come from the compiled NHANES tables of the BioAge repository and demographic and survey-design variables from pinned public files \cite{bioagerepo,protobi}; ten source files are fixed by SHA-256 values. The health item is the five-level general health question (excellent, very good, good, fair, poor), coded 1 to 5. A person is included if aged 20 to 79 years according to the age field in the compiled table, eligible for the linked mortality files, with follow-up time and vital status recorded, a positive examination weight (continuous NHANES only; the NHANES III table has none), the health item and every laboratory input of the model considered. Death is defined as a status field equal to 1 or a leading-cause code of 1 to 10, with follow-up time measured in months from the examination. The outcome for horizon $h$ is death within $h$ months. For the 33,241 people of 2001--10 and 2015--16 and the 11,303 of 2011--14 in the compiled tables who are eligible for the linkage (all ages, before any other condition), this definition equals the mortality status of the unmodified NCHS public-use linked mortality files \cite{nchsmort} with no differences. Among the 33,241 people of the original cycles, the status field of the compiled table alone disagrees with the NCHS status for 2,003, because it censors deaths from selected causes. The time field equals the NCHS months from the examination in every cycle and, in NHANES III, the smaller of that value and 240: of the 18,825 NHANES III records, 18,806 are eligible for the linkage; for 16,564 of these an examination time is observed and matches the capped value, and both fields are missing for 2,242 (16,564 and 2,242 add to 18,806; the other 19 records are not eligible).
+
+Models are trained on the 11,298 adults of NHANES 2001--06. The base package scores 9,162 people of 2007--10 at 96 months (649 deaths) and 4,226 people of 2015--16 at 24 months (61 deaths). Two further cohorts are used for external checks. NHANES 2011--12 and 2013--14 (8,521 people, 4,015 and 4,506 by cycle) lack C-reactive protein in the public record, so only eight laboratory inputs are available; the horizon is 56 months, one month before the smallest censoring time of a living person (57 months; at 60 months 26 people would drop out). There are 266 deaths by 56 months. NHANES III (1988--94) has 18,806 linkage-eligible records, of which 13,793 are analyzed, and 1,091 deaths by 96 months; follow-up is capped at 240 months. The public linked-mortality files preserve vital status but include synthetic follow-up times or causes of death for selected records, and the fixed-horizon outcomes here use the released times. With the cap, no censoring before 96 months is expected among the included participants; the count was not separately checked in the person-level table, and the agreement of the reconstructed NHANES III death indicator with the released vital status has not been checked separately from agreement in examination time. Our compiled NHANES III analysis table lacked stratum, cluster and examination-weight variables; NCHS documentation identifies the variables SDPSTRA6 and SDPPSU6 in the laboratory file.
+
+\subsection{Models}\label{sec:models}
+\hypertarget{def:sec_models}{}\phantomsection\label{par:sec_models}
+\phantomsection\label{par:models}
+
+Every model contains age, the square of age centered at 50, and sex. The laboratory inputs are albumin, creatinine, glucose, the logarithm of one plus C-reactive protein, lymphocyte percent, mean corpuscular volume, red cell distribution width, alkaline phosphatase and white cell count. For each of the $2^9=512$ subsets of the nine inputs (256 subsets of eight inputs in 2011--14), two models are fitted: without and with the health item. Inputs are standardized on the training rows and the model is a ridge-penalized logistic regression with an unpenalized intercept and penalty constant $C=1$ \cite{hoerl1970}. The health item enters as one ordered predictor. C-reactive protein is on one scale, milligrams per deciliter, in every cycle of the compiled table, and the logarithm entering the models equals $\log(1+\text{CRP})$ to rounding error in each cycle. In 2015--16, where NCHS reports a high-sensitivity assay in milligrams per liter, the compiled value equals the NCHS value divided by 10 for all 5,103 people who have both; the median is 0.19 in 2009--10 and 0.19 in 2015--16. The log loss is the weighted mean of $-y\log p-(1-y)\log(1-p)$, in nats. The gain $\Gamma$ of the item is the log loss without it minus the log loss with it; a positive $\Gamma$ favors the item.
+
+\hypertarget{def:weights}{}\phantomsection\label{par:weights}Weights are of two kinds. Equal weights count every person once. Exam weights are the survey examination weights. For exam weights and in the continuous NHANES cycles, intervals use design-based linearization with strata and primary sampling units; the degrees of freedom are 32 (2007--10 and 2011--14) and 15 (2015--16). We treated the fitted models as fixed and applied Taylor linearization to the paired individual loss differences, normalizing either unit weights or examination weights to sum to one, forming sampling-unit totals within cycle-specific strata on the analysis sample, and taking the number of contributing units minus the number of contributing strata as the degrees of freedom. For NHANES III there is no design information, so the interval is a percentile person bootstrap with 1,000 resamples (seed 20261226). That interval ignores clustering and stratification, and its coverage under the survey design is unknown.
+
+\subsection{Definitions of the external evaluations}\label{sec:frozen}
+
+The external evaluations use the cohorts, horizons, eligibility rules, models, loss, weights and interval method listed in this section and in the supplied scripts, and the criterion that the one-sided 95 percent lower bound of the full-panel gain be above zero. The two primary tests, one per cohort, are judged separately on their own bounds, and no $p$-value is adjusted. These definitions were not registered or deposited with a date before the outcome comparison, so a reader cannot check from a record when they were fixed. Everything beyond the two primary tests is descriptive. The following are not part of the two primary tests and are exploratory: the permutation control for the item, the version of the shift quantities of Section~\ref{sec:theory} with the item centered, the comparison of the mortality fields with the unmodified NCHS files, the recalibrated comparator for 2011--14, the check of the scale of C-reactive protein, the alternative matching and the label shuffles, the reassignment of unit labels, and the whole analysis of matched pairs (Section~\ref{sec:pairs}), which has no primary criterion. Where results depend on them, they are labeled.
+
+\subsection{A common shift of the logit}\label{sec:shiftdef}
+\hypertarget{def:sec_shiftdef}{}\phantomsection\label{par:sec_shiftdef}
+\phantomsection\label{par:shiftdef}
+
+Let $t_i=\text{health}_i-3$. For a fitted laboratory model with predicted probabilities $p_i$, the shifted prediction $q_i$ is defined by $\operatorname{logit}q_i=\operatorname{logit}p_i+a\,t_i$ for a common step $a>0$. We use $a=0.10$ throughout. The shift needs no refitting; it is the one-parameter version of adding the item to the model. The quantities studied are defined in Section~\ref{sec:theory}.
+
+\section{Results}\label{sec:results}
+
+\subsection{The base package}\label{sec:orig}
+
+Table~\ref{tab:orig} summarizes the 512 laboratory subsets in the two test samples. At 96 months, adding the item reduced the log loss, reduced the Brier score and raised the AUC in all 512 subsets, with both weightings. The smallest gain was $0.002129$ nats with equal weights and $0.002785$ with exam weights. At 24 months, with 61 deaths, the log loss improved in all 512 subsets, the Brier score in 509, and the AUC in 512. At 96 months every subset had a pointwise 95 percent interval excluding zero; with a one-sided Bonferroni threshold for 512 comparisons (level $0.05/512$), two (equal weights) and 147 (exam weights) did; with a two-sided threshold at $0.025/512$ the counts are 0 and 90. At 24 months the interval excluded zero for 393 and 440 subsets. The 512 subsets are fits to the same people; they are not 512 independent confirmations.
+
+\hypertarget{def:tab_orig}{}\phantomsection\label{par:tab_orig}
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Gain $\Gamma$ in log loss from the health item over the 512 laboratory subsets (nats), test cycles 2007--10 (96 months) and 2015--16 (24 months). ``Better'' counts subsets in which the model with the item has lower log loss, lower Brier score and higher AUC. ``Pointwise'' counts subsets with a two-sided 95 percent interval above zero; ``Bonf.'' counts subsets whose gain divided by its standard error exceeds the one-sided $t$ quantile at level $0.05/512$. That quantile depends on the degrees of freedom: it is 4.207 on 32 degrees of freedom for the 96-month rows (2007--10) and 4.892 on 15 degrees of freedom for the 24-month rows (2015--16).}
+\label{tab:orig}
+\begin{tabular}{@{}llrrcrrrrr@{}}
+\toprule
+Horizon & Weights & $N$ & Deaths & Better (loss/Brier/AUC) & Min & Median & Max & Pointwise & Bonf.\\
+\midrule
+96 mo & equal & 9,162 & 649 & 512/512/512 & 0.002129 & 0.003430 & 0.006451 & 512 & 2\\
+96 mo & exam  & 9,162 & 649 & 512/512/512 & 0.002785 & 0.004165 & 0.007203 & 512 & 147\\
+24 mo & equal & 4,226 & 61 & 512/509/512 & 0.001055 & 0.001663 & 0.002622 & 393 & 0\\
+24 mo & exam  & 4,226 & 61 & 512/509/512 & 0.001918 & 0.002665 & 0.004069 & 440 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Training and test cycles.}\hypertarget{def:stress}{}\phantomsection\label{par:stress}
+The models were refitted with each two-year training cycle removed in turn, and then scored in 2007--08, 2009--10 and 2015--16 separately (``refit''). A second method kept the fitted laboratory model and estimated one new coefficient for the item with the original logit as an offset (``frozen''). Each method has 6,144 log-loss comparisons (512 subsets in each of 12 scenario cells: four training sets, namely all of 2001--06 and each of the three sets with one cycle left out, by the three single test cycles). The pooled 2007--10 test sample, with four further cells per method, is not part of these counts. The refit method had 27 log-loss failures, 65 of the Brier score and 320 of the AUC; the frozen method had 233, 841 and 5. All 320 refit AUC failures lie in the 2007--08 test at 96 months: 64 with the full training set and 24, 47 and 185 with 2001--02, 2003--04 and 2005--06 removed. So in 2007--08 alone, with the full training set, 64 of the 512 subsets do not raise the AUC, although all 512 do in the pooled 2007--10 sample (Table~\ref{tab:orig}). Of the 841 frozen Brier-score failures, 795 lie in the 24-month test of 2015--16 (61 deaths), 36 in 2007--08 and 10 in 2009--10.
+
+All 27 refit log-loss failures lie in one scenario cell: training without 2005--06, test cycle 2007--08, 96 months ($N=4{,}514$, 357 deaths). Each of the 27 subsets contains glucose, red cell distribution width and alkaline phosphatase; 27 of the 64 subsets that contain all three fail, and none of the other 448 do. The gains in these 27 are between $-0.000017$ and $-0.000305$ nats, with design-based standard errors of about $0.0015$, so none is more than about $0.2$ standard errors from zero and none has an interval that excludes zero. Of the 233 frozen failures, 208 lie in the 24-month 2015--16 test (61 deaths; 8 with the full training set, 17 without 2001--02 and 183 without 2005--06) and 25 in the 2007--08 test without 2005--06. No interval excludes zero among the 233 frozen failures either. The pattern in the three inputs was not specified in advance and describes the models that sit just below zero in one borderline cell; the 27 are one noisy cell, not 27 independent events. Table~\ref{tab:stress} lists the counts.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Failures among 6,144 comparisons per method in the training-cycle stress test (lower is better; a failure is a gain of zero or less).}
+\label{tab:stress}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Method & Log loss & Brier score & AUC\\
+\midrule
+Refit & 27 & 65 & 320\\
+Frozen & 233 & 841 & 5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Agreement of two implementations.}
+All 23 result tables of the base package were regenerated from the pinned inputs and compared with the stored outputs (Python 3.12.16, the pinned package versions); every numeric cell equals the stored one at a relative tolerance of $10^{-6}$, with a largest relative difference of 0. A second implementation of the ridge-logistic solver (L-BFGS followed by a Newton step), of the interval and of the AUC, Brier and log-loss routines, sharing no code with the first, agrees on all 32 scenario cells of the stress test (16 for each method, including the pooled 2007--10 cell). The counts of subsets with lower log loss, lower Brier score and higher AUC agree in every cell; the largest difference in a minimum log gain is $8\times10^{-14}$. Both implementations agreed on the 1,255 saved detail rows (log-loss differences up to $10^{-13}$, AUC up to $5\times10^{-13}$). Of these, 1,235 had a nonpositive gain on at least one metric, including 14 pooled rows; the other 20 were full-model rows retained for comparison. This agreement concerns the computation, not the population.
+
+\subsection{External cohorts}\label{sec:ext}
+
+Table~\ref{tab:ext} and Figure~\ref{fig:gain} give the full-panel gain in the two external cohorts. The models are the ridge logistic models trained on 2001--06, refitted at the new horizon; no model, step or input was chosen on the new outcomes.
+
+\hypertarget{def:tab_ext}{}\phantomsection\label{par:tab_ext}
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Full-panel log-loss gain $\Gamma$ (nats) in the external cohorts. Intervals are two-sided 95 percent; ``Lower'' is the one-sided 95 percent lower bound. ``Better'' is the number of subsets (256 of eight inputs for 2011--14, 512 of nine for NHANES III) with lower log loss, lower Brier score and higher AUC at the same time. \textsuperscript{a}26 people censored alive before 60 months removed ($N=8{,}495$).}
+\label{tab:ext}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Cohort, horizon & Weights & Deaths & $\Gamma$ & SE & 95 percent interval & Lower & Better\\
+\midrule
+2011--14, 56 mo & equal & 266 & $+0.001607$ & 0.000944 & $-0.000316$, $0.003530$ & $+0.000008$ & 256\\
+2011--14, 56 mo & exam  & 266 & $+0.002733$ & 0.000807 & $0.001088$, $0.004377$ & $+0.001365$ & 256\\
+2011--14, 48 mo & equal & 213 & $+0.001914$ & 0.000826 & $0.000230$, $0.003597$ & $+0.000514$ & 256\\
+2011--14, 48 mo & exam  & 213 & $+0.002657$ & 0.000653 & $0.001327$, $0.003988$ & $+0.001551$ & 256\\
+2011--14, 60 mo\textsuperscript{a} & equal & 299 & $+0.001716$ & 0.001181 & $-0.000688$, $0.004121$ & $-0.000283$ & 256\\
+2011--14, 60 mo\textsuperscript{a} & exam  & 299 & $+0.003605$ & 0.001062 & $0.001442$, $0.005769$ & $+0.001806$ & 256\\
+NHANES III, 96 mo & equal & 1,091 & $+0.002704$ & 0.000966\textsuperscript{b} & $0.000694$, $0.004528$ & $+0.001031$ & 512\\
+\bottomrule
+\end{tabular}
+
+\smallskip\noindent\footnotesize \textsuperscript{b}Bootstrap standard error, which ignores clustering. The interval is a percentile bootstrap interval.
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=4.8in]{fig_gain.pdf}
+\caption{Full-panel log-loss gain from the health item in the external cohorts (dot) with two-sided 95 percent intervals. The 60-month rows exclude the 26 people censored early (\textsuperscript{a}). The dotted line marks zero.}
+\label{fig:gain}
+\end{figure}
+
+\paragraph{NHANES 2011--14.}\hypertarget{def:primary}{}\phantomsection\label{par:primary}
+The primary result is the full eight-input panel, equal weights, 56 months: $\Gamma=+0.001607$ nats with design SE $0.000944$ (32 degrees of freedom). The one-sided 95 percent lower bound is $+0.000008$, which meets the criterion of being above zero by $8\times10^{-6}$. The test statistic is $t=1.702$ against the critical value $1.694$ on 32 degrees of freedom, so the criterion is met by a margin of rounding size, and the result should not be read as support for the item beyond that. The two-sided interval is $-0.000316$ to $+0.003530$. By cycle the gain is $+0.002809$ in 2011--12 (SE $0.001422$) and $+0.000536$ in 2013--14 (SE $0.001259$). With exam weights the gain is $+0.002733$ and the interval excludes zero. At 48 months the equal-weight lower bound is $+0.000514$. At 60 months, after removing the 26 people censored early, it is $-0.000283$, so the result is not supported there. In every one of the 256 subsets, at each of 56, 48 and 60 months and under both weightings, the item gave a lower log loss, a lower Brier score and a higher AUC (256 of 256 in every count). By cycle the log-loss count was also 256 of 256. The AUC of the full eight-input panel rose from 0.8042 to 0.8142 with equal weights and from 0.8000 to 0.8126 with exam weights.
+
+The 2001--06 models over-predict 56-month mortality in 2011--14: the mean predicted risk is 4.00 percent, the observed 3.12 percent, and the calibration slope is 0.82. In men aged 40 to 59, red cell distribution width is 0.72 training standard deviations higher than in 2001--06, glucose 0.24 higher and alkaline phosphatase 0.19 lower. The eight-input panel is not the nine-input panel of the base package.
+
+\paragraph{Recalibrated comparator for 2011--14.}\hypertarget{def:recal}{}\phantomsection\label{par:recal}
+To separate the drift from the information in the item, the intercept and slope of every laboratory-only model and of every model with the item were refitted on the 2011--14 test people themselves (``recalibrated''; this uses the outcomes, so it is a diagnostic done in sample, as for NHANES III below). With equal weights at 56 months the full-panel gain is $+0.001657$ nats (design SE $0.000787$, $t=2.104$ on 32 degrees of freedom), the one-sided 95 percent lower bound is $+0.000323$ and the two-sided interval is $+0.000053$ to $+0.003261$; the item still lowers the log loss, the Brier score and raises the AUC in all 256 subsets. With exam weights the gain is $+0.002242$ with lower bound $+0.001100$. At 48 months the equal-weight lower bound is $+0.000719$, and at 60 months, after removing the 26 early censored, it is $+0.000083$ (gain $+0.001785$, SE $0.001005$), against $-0.000283$ without recalibration. So the gain keeps its sign and its size when the mean level and the spread of the predictions are corrected on the test people. This comparison is in sample: the refitted intercepts and slopes use the outcomes of the test people, the design standard error treats them as fixed, and the lower bounds are therefore optimistic and are not a result against the primary criterion, which concerns models fitted before the test. The intervals remain wide.
+
+\paragraph{NHANES III.}
+For the full nine-input panel, $\Gamma=+0.002704$ nats (bootstrap SE $0.000966$); the two-sided interval is $0.000694$ to $0.004528$ and the one-sided lower bound $+0.001031$. All 512 subsets improve on all three measures. The full-panel AUC rises from 0.8565 to 0.8624. In the base package at 96 months the equal-weight gain for the full panel was $+0.002129$, the smallest value in Table~\ref{tab:orig}, attained by the full panel. Calibration, judged by the mean predicted risk and the calibration slope \cite{steyerberg2010}, is close (mean predicted 7.48 percent, observed 7.91 percent, slope 0.99), although several inputs differ from their 2001--06 distribution in men aged 40 to 59 (in training standard deviations: alkaline phosphatase $+0.77$, red cell distribution width $+0.59$, albumin $-0.32$, lymphocytes $+0.32$, creatinine $-0.24$). The inputs were measured with other analyzers in 1988--94, so this is a test of transport across assays, not a replication of the same measurement. We recalibrated the intercept and slope of both the laboratory-only and the augmented models on NHANES III outcomes. The resulting comparison is an in-sample diagnostic. After recalibration, 512 of 512 subsets still improve on all three measures, and the full-panel gain is $+0.00287$.
+
+\paragraph{Permutation control (exploratory).}
+To check that the gain depends on the pairing of each person's rating with that person's laboratory values and outcome, the health item was permuted among the test people (500 permutations, seed 20261227; the trained coefficient was kept and only the full-panel model was scored, with eight laboratory inputs in 2011--14 and nine in NHANES III) and the gain recomputed. A real coefficient applied to noise lowers the gain, which is why the permuted gain is centered below zero. In 2011--14 with equal weights the permuted gain had mean $-0.001819$ and standard deviation $0.000824$, maximum $+0.000837$; the observed $+0.001607$ lies above all 500. With exam weights the observed $+0.002733$ exceeds the permuted maximum of $+0.001917$. The permuted gain was positive in 1.8 percent of the permutations with equal weights and 5.4 percent with exam weights. This control tests the pairing of the rating with the laboratory values and the outcome. It does not test whether the gain is above zero, which is the hypothesis of Table~\ref{tab:ext} and is judged by the design-based bound there; with a gain $1.7$ standard errors from zero, the rank of the observed value among 500 permutations is not a $p$-value for that hypothesis. In NHANES III the permuted gain had mean $-0.008149$, standard deviation $0.000998$ and maximum $-0.005536$, and the observed value lay above all 500.
+
+\subsection{Results of the shift}\label{sec:shiftres}
+
+Table~\ref{tab:shift} gives the quantities of Section~\ref{sec:theory} at $a=0.10$ for the four evaluations of the base package, the 2011--14 data and NHANES III. Each row refers to the family of laboratory-only models in that sample; $m_0$ is the smallest weighted moment $\sum_i w_it_i(y_i-p_i)$ over the family and $m_1$ the same minimum when each person may be assigned any model in the family. In every row $m_0>0>m_1$. The minimum gain of the shift over the family is positive in every row, equals the tangent bound, and the personalized gain is negative.
+
+\hypertarget{def:tab_shift}{}\phantomsection\label{par:tab_shift}
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Shift test at $a=0.10$. Min.\ gain is the smallest gain over the family of laboratory-only models; ``Pers.'' is the gain under the adversarial per-person choice. $r^*$ is the critical mixing fraction; $r^*_c$ the same with the item centered at its weighted test mean (exploratory).}
+\label{tab:shift}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Evaluation & Weights & $m_0$ & $m_1$ & $r^*$ & $r^*_c$ & Min.\ gain & Pers.\\
+\midrule
+2007--10, 96 mo & equal & 0.016895 & $-0.009538$ & 0.639 & 0.543 & 0.001412 & $-0.001249$\\
+2007--10, 96 mo & exam & 0.015107 & $-0.002827$ & 0.842 & 0.608 & 0.001297 & $-0.000493$\\
+2015--16, 24 mo & equal & 0.004084 & $-0.005659$ & 0.419 & 0.340 & 0.000338 & $-0.000657$\\
+2015--16, 24 mo & exam & 0.006158 & $-0.001047$ & 0.855 & 0.578 & 0.000557 & $-0.000167$\\
+2011--14, 56 mo & equal & 0.007657 & $-0.007741$ & 0.497 & 0.313 & 0.000601 & $-0.000945$\\
+2011--14, 56 mo & exam & 0.009634 & $-0.002661$ & 0.784 & 0.422 & 0.000822 & $-0.000400$\\
+NHANES III, 96 mo & equal & 0.020214 & $-0.010015$ & 0.669 & 0.577 & 0.001679 & $-0.001324$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the seven evaluations of Table~\ref{tab:shift} the critical fraction $r^*$ lies between 0.42 and 0.85 depending on the weights, and the centered fraction $r^*_c$ between 0.31 and 0.61 (Figure~\ref{fig:rcrit}). The value 0.419 of the base package, the smallest of its four, is a function of that choice; with the item centered at its test mean the same sample gives 0.340. With a random permutation of the item the first-order slope of the full-panel model in the 2011--14 data (for equal weights this is $m_0$, because that model attains the minimum) has mean $+0.0019$ (standard deviation $0.0018$), against $+0.0077$ observed with equal weights; in 1 of 500 permutations (equal weights) and none with exam weights or in NHANES III was the slope as large as observed.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=4.8in]{fig_rcrit.pdf}
+\caption{Critical mixing fraction $r^*$ for the seven evaluations of Table~\ref{tab:shift}, with the item coded as health $-3$ (filled) or centered at its weighted test mean (open); circles are equal weights, squares exam weights. Our compiled NHANES III table contained no examination weights. The boundary concerns the existence of some common positive step; it does not guarantee improvement at the plotted family's test step of 0.10.}
+\label{fig:rcrit}
+\end{figure}
+
+\subsection{Paired deaths}\label{sec:pairs}
+
+A different analysis in the base package asks about deaths in matched pairs. The strata are the examination cycle, age and sex. People aged 20 to 79 who rate their health good (3) are left out. Within a stratum, a person who reports fair or poor health is paired with at most one person who reports very good or excellent health and has a strictly higher PhenoAge score, the blood-chemistry score of Levine et al.\ \cite{levine2018} (it needs C-reactive protein). The score is the stored value in the compiled table at the pinned commit, and none of the stored values is infinite (the largest is 121.6 years in NHANES IV, 109.3 in NHANES III); the scores were not recomputed with the BioAge function \texttt{phenoage\_calc}, which returns 126.7 years for one row of the bundled NHANES IV table at the pinned commit and returned an infinite value for that row before it. In the primary analysis the pairing is a greedy maximum-cardinality matching: the partners are taken in increasing order of score, and each is paired with the eligible lower-score person who has the largest score below the partner's. The number of pairs equals the size of a maximum bipartite matching in every stratum. Among maximum matchings it minimizes the total difference in score. Table~\ref{tab:pairs} gives the counts and the exact sign-test $p$-values on the discordant pairs. The exact values assume that, under the null, the discordant pairs are independent and each is equally likely to go either way. The one-sided value tests whether more deaths occur among the lower-score members; the two-sided value is the exact two-sided $p$ for the same discordant counts. In the primary analysis (96 months) there are 2,949 pairs; the lower-score member, who reported poorer health, died in 253 and the partner in 142. A second implementation of the pair matcher reproduces the pairs, the deaths in each member, the discordant counts and the one-sided $p$-values for all five rows.
+
+The death counts depend on which maximum matching is used. Over all maximum matchings of the primary strata, the number of deaths among the lower-score members minus the number among the partners ranges from $-44$ to $223$, with mean $86.0$, and is positive in all but a fraction $6.3\times10^{-38}$ of them. That fraction is a share of the maximum matchings, counted uniformly, and it measures how much freedom the matching rule has. It says nothing about sampling uncertainty in people and carries no inferential weight. The matching used gives $253-142=111$, which lies in the top 0.03 percent of all maximum matchings; it pairs the closest scores. A typical maximum matching gives an excess near 86. Another maximum matching of the same size, in which each partner in increasing order of score is paired with the eligible lower-score person of lowest score, gives 229 against 142 (excess 87). In 300 shuffles of the health labels among people of the same cycle, age and sex (seed 20261227), with the primary rule, the excess of deaths per pair had mean $-0.0196$ and maximum $-0.0022$ and never reached the observed 0.0376; a shuffled sample has between 3,580 and 3,737 pairs.
+
+\hypertarget{def:tab_pairs}{}\phantomsection\label{par:tab_pairs}
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Matched pairs: deaths among the lower-score member (reporting poorer health) and among the partner. ``Discordant'' counts pairs in which exactly one member died, as lower-score member only versus partner only. The one-sided $p$ is the exact binomial tail for at least as many lower-score-only deaths among the discordant pairs; the two-sided $p$ is the exact two-sided value for the same counts.}
+\label{tab:pairs}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Row & Horizon & Pairs & Deaths, lower & Deaths, partner & Discordant & One-sided $p$ & Two-sided $p$\\
+\midrule
+Primary & 96 mo & 2,949 & 253 & 142 & 212 vs 101 & $1.7\times10^{-10}$ & $3.3\times10^{-10}$\\
+Earlier cycles & 96 mo & 1,576 & 148 & 75 & 126 vs 53 & $2.4\times10^{-8}$ & $4.9\times10^{-8}$\\
+Later cycles & 96 mo & 1,373 & 105 & 67 & 86 vs 48 & $6.5\times10^{-4}$ & $1.3\times10^{-3}$\\
+2015--16 & 24 mo & 609 & 17 & 5 & 16 vs 4 & $5.9\times10^{-3}$ & $1.2\times10^{-2}$\\
+NHANES III & 96 mo & 1,443 & 150 & 89 & 122 vs 61 & $3.8\times10^{-6}$ & $7.7\times10^{-6}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Pairs within one survey unit.}
+The base package repeats the matching with the added requirement that both members lie in the same variance stratum of the public survey design, and then in the same masked variance unit of that stratum. The first requirement leaves 945 pairs, with 68 deaths among the lower-score members and 54 among the partners, a difference of $+1.5$ per hundred pairs against $+3.8$ for the primary pairs. The second leaves 561 pairs with 31 deaths against 37, a difference of $-1.1$ per hundred pairs, so the sign is reversed. The members of these restricted pairs are also further apart on the clock: the mean PhenoAge difference is 3.98 years in the first set and 4.74 years in the second, against 1.48 years in the primary pairs. A larger difference in score lowers the expected excess by itself, because the partner then has the higher and more prognostic PhenoAge. When the unit labels are reassigned at random within cycle, age and sex (2,000 draws), the restricted sets have a similar difference in score (mean 4.48 years) and the difference in deaths averages $+1.9$ per hundred pairs; it is as low as $-1.1$ in 6 draws, and the number of deaths among lower-score members averages 42.9 and is 31 or fewer in 29 of the draws. With the two broad health categories also preserved within every cell, the average is $+1.6$ and 16 draws are as low as $-1.1$. The mean age of the observed restricted set (45.2 years) is below that of every draw. The excess of Table~\ref{tab:pairs} is therefore smaller when the two members must come from the same unit, and the larger difference in score accounts for part of the fall (from $+3.8$ to about $+1.9$ in the random draws) but not obviously for the reversal. The restricted sets are small, 31 against 37 deaths is a difference of 6 deaths, and the random labels are an imperfect reference that does not match age; the data do not establish an association of the opposite sign, and they do not show that the primary excess depends on comparing people from different units. The exact $p$-values of Table~\ref{tab:pairs} treat the discordant pairs as independent, ignore the survey design and the grouping of people in units, and describe the selected sample of matched people, not a population. The equal-chance null behind them is conservative in one respect: the partner has the higher PhenoAge, which is prognostic, and the label shuffles above, which keep that feature, give a negative excess of deaths for the lower-score member.
+
+\paragraph{Unit deletions and a second clock.}
+Three further analyses of the base package are reported from its stored tables. First, the records of each of the 153 masked variance units are removed in turn, and the selection and the matching are repeated; the number of pairs then lies between 2,898 and 2,945, and the difference in deaths per pair, $+0.0376$ for the primary pairs, lies between $+0.0354$ and $+0.0395$, so no single unit drives the primary excess. Second, in 2007--10 the matching is repeated with the KDM biological age of the compiled table in place of PhenoAge: there are 1,041 pairs, with 67 deaths among the lower-score members and 46 among the partners (one-sided $p=0.020$, against 105 and 67 in 1,373 pairs for PhenoAge). Third, in the same cycles both scores are required to be lower for the member reporting poorer health: 761 pairs remain, with 37 deaths against 33 (a difference of $+0.5$ per hundred pairs, one-sided $p=0.35$), which does not separate the two groups.
+
+\section{Theory}\label{sec:theory}
+\hypertarget{def:sec_theory}{}\phantomsection\label{par:sec_theory}
+\phantomsection\label{par:theory}
+
+Let $y_i\in\{0,1\}$ be outcomes, $w_i\ge0$ weights, $p_i\in(0,1)$ predictions and $t_i$ a bounded feature; here $t_i=\text{health}_i-3$. The weights satisfy
+\begin{equation}\label{eq:setup}
+\sum_iw_i=1.
+\end{equation}
+For a step $a>0$ put
+\hypertarget{def:eq_q}{}\phantomsection\label{par:eq_q}
+\begin{equation}\label{eq:q}
+q_i=\frac{p_i\,\E^{a t_i}}{Z_i(a)},\qquad Z_i(a)=1+p_i(\E^{a t_i}-1),
+\end{equation}
+which is the prediction with the logit shifted by $a t_i$. The reduction in mean log loss is
+\hypertarget{def:eq_gain}{}\phantomsection\label{par:eq_gain}
+\begin{equation}\label{eq:gain}
+G(a,p)=\sum_iw_i\bigl[a\,t_iy_i-\log Z_i(a)\bigr].
+\end{equation}
+This is an identity: for $y_i=1$ the contribution is $\log q_i-\log p_i$, for $y_i=0$ it is $\log(1-q_i)-\log(1-p_i)=-\log Z_i$. It compares scoring rules on a given sample and says nothing about individual risk adjustment.
+
+Write $e_i=y_i-p_i$ for the residual and
+\hypertarget{def:eq_s}{}\phantomsection\label{par:eq_s}
+\begin{equation}\label{eq:s}
+s(p)=\sum_iw_it_i(y_i-p_i)=\operatorname{Cov}_w(t,e)+\bar t\,\bar e,
+\end{equation}
+where $\bar t$ and $\bar e$ are the weighted means of $t$ and $e$. The moment $s(p)$ is the first-order effect of the item. It equals the weighted covariance only when the second term, the product of the mean item value and the mean residual, vanishes, as it does when the model is calibrated in the large or the item is centered. In the data of Table~\ref{tab:shift} the difference between the centered and uncentered values of $m_0$ is of this kind (for 2011--14 with equal weights, $0.005716$ against $0.007657$).
+
+\hypertarget{def:prop_uniform}{}\phantomsection\label{par:prop_uniform}
+\begin{proposition}[First-order criterion and uniform improvement]\label{prop:uniform}
+$G(\cdot,p)$ is concave on $[0,\infty)$ with $G(0,p)=0$ and $G'(0,p)=s(p)$, and $-\tfrac14V\le G''\le0$ where $V=\sum_iw_it_i^2$. Hence $G(a,p)\ge a\,s(p)-a^2V/8$, which is positive for $0<a<8s(p)/V$. If $s(p)\le0$ then $G(a,p)\le0$ for every $a>0$. For a nonempty compact set $\mathcal P$ of prediction vectors with $m=\min_{p\in\mathcal P}s(p)$, there is a common step $a>0$ that strictly improves every member of $\mathcal P$ if and only if $m>0$, and then $V>0$ and every $a\in(0,8m/V)$ is such a step.
+\end{proposition}
+
+So a common shift improves every model of a family for some step size exactly when the weighted moment $s(p)$ of the item against the residual is positive for each model. At a fixed step the criterion is only necessary: $s(p)\le0$ rules out any gain, while $s(p)>0$ guarantees a gain only for steps below $8s(p)/V$. This is a statement about the sample at hand; it holds for 512 fitted models whenever it holds for each, and nothing more is learned about fixed mixtures from it (see below). The step bound $8m/V$ is sufficient but not necessary: in 2011--14 with equal weights $8m_0/V=0.0626$, below $a=0.10$, while the gain at $a=0.10$ is still positive in the worst model (Table~\ref{tab:shift}).
+
+\paragraph{Shared and personal mixtures.}
+Let $p^1,\dots,p^J$ be the fitted prediction vectors. Let $\mathcal P_0$ be their convex hull, in which one mixture weight vector applies to the whole sample, and let $\mathcal P_1$ be the product over persons of the intervals of model predictions, in which every person may take any mixture:
+\hypertarget{def:eq_families}{}\phantomsection\label{par:eq_families}
+\begin{equation}\label{eq:families}
+\mathcal P_0=\operatorname{conv}\{p^1,\dots,p^J\},\qquad \mathcal P_1=\prod_i\bigl[\min_jp^j_i,\ \max_jp^j_i\bigr].
+\end{equation}
+Since $s$ is affine in $p$, its minimum over $\mathcal P_0$ is attained at one of the $J$ models. Its minimum over $\mathcal P_1$ is attained at $p_i=\max_jp^j_i$ if $t_i>0$ and $p_i=\min_jp^j_i$ if $t_i<0$. Write
+\hypertarget{def:eq_mdef}{}\phantomsection\label{par:eq_mdef}
+\begin{equation}\label{eq:mdef}
+m_0=\min_{p\in\mathcal P_0}s(p),\qquad m_1=\min_{p\in\mathcal P_1}s(p).
+\end{equation} No outcome enters that choice. The same choice also minimizes $G(a,\cdot)$ for every $a$, because $\partial G/\partial p_i=-w_i(\E^{at_i}-1)/Z_i$ has the sign of $-t_i$.
+
+\hypertarget{def:prop_mix}{}\phantomsection\label{par:prop_mix}
+\begin{proposition}[Sharp boundary]\label{prop:mix}
+For $\mathcal P_r=(1-r)\mathcal P_0+r\mathcal P_1$ with $0\le r\le1$, $\min_{\mathcal P_r}s=(1-r)m_0+rm_1$. If $m_0>0>m_1$, a common improving step exists for $\mathcal P_r$ exactly when
+\hypertarget{def:eq_rcrit}{}\phantomsection\label{par:eq_rcrit}
+\begin{equation}\label{eq:rcrit}
+r<r^*=\frac{m_0}{m_0-m_1}.
+\end{equation}
+\end{proposition}
+
+The parameter $r$ is a share of predicted probability that may vary by person, not a share of people. If $m_1<0$ then at the minimizer $p^*\in\mathcal P_1$ of $s$ (the choice just described), $G(a,p^*)\le a\,m_1<0$ for every $a>0$ by Proposition~\ref{prop:uniform}: no common positive step helps if every person-by-person mixture is allowed. This is an existence statement about a family with wide spread. It does not say that a fitted personalized model fails, and it need not occur: if $m_1>0$, Proposition~\ref{prop:uniform} gives a common improving step for every member of $\mathcal P_1$ (among 450 random instances with $m_0>0$, 90 had $m_1\ge0$). In all seven evaluations of Table~\ref{tab:shift}, $m_1<0$.
+
+\paragraph{A certificate at a fixed step.}
+Checking each model alone need not cover its convex mixtures. Put $X_{ij}=1+p^j_i(\E^{at_i}-1)$. For any positive reference vector $z$ and any convex weights $\lambda$,
+\hypertarget{def:eq_tangent}{}\phantomsection\label{par:eq_tangent}
+\begin{equation}\label{eq:tangent}
+G\Bigl(a,\sum_j\lambda_jp^j\Bigr)\ \ge\ \sum_iw_i\bigl(a t_iy_i-\log z_i\bigr)-\max_j\sum_iw_i\Bigl(\frac{X_{ij}}{z_i}-1\Bigr).
+\end{equation}
+Taking $z_i=X_{ij^*}$ for the model $j^*$ with the smallest gain $G_{j^*}$ gives the right side $G_{j^*}-\delta$, where $\delta=\max_j\sum_iw_i(X_{ij}/X_{ij^*}-1)\ge0$; the term $j=j^*$ contributes zero, but another model can contribute a positive amount. In all seven evaluations $\delta$ is zero to within $10^{-12}$ at $a=0.10$, so there the smallest gain is a certificate for every convex mixture of the fitted models. The bound refers to averaging probabilities before shifting the logit; it need not hold for averaging logits, refitting all coefficients or optimizing another loss. At a larger step $\delta$ need not vanish (Example~\ref{ex:blend}, where $\delta=0.7887$), and the bound then certifies nothing.
+
+\begin{example}\label{ex:blend}
+Take $y=(1,0)$, $t=(1,1)$, equal weights, $a=\log4$ and the two models $(0.01,0.79)$ and $(0.79,0.01)$. Each has gain $+0.070911$. Their equal blend $(0.4,0.4)$ has gain $-0.095310$. Models checked one at a time do not certify their mixtures at a large step.
+\end{example}
+
+\paragraph{What the theory does not say.}
+Proposition~\ref{prop:uniform} is first-order: it restates that the weighted moment of the residual against the item must be positive for every model of the family. A covariance, the product of the weighted means of the item and the residual, or both can supply it, so a negative covariance is compatible with improvement (with equal weights, $t=(1,2)$, $y=(1,1)$ and $p=(0.2,0.8)$, the covariance is $-0.15$, the moment $0.60$ and the gain at step $0.10$ is $0.0581$). The proposition does not say why the moment is positive. The thresholds $8m/V$ and $r^*$ are properties of one test sample, and Table~\ref{tab:shift} shows that $r^*$ moves between 0.42 and 0.85 with the weights, and between 0.31 and 0.61 once the item is centered. Part of $m_0$ reflects calibration drift together with the origin of $t$: in 2011--14 the models over-predict, the mean residual of the average of the models is $-0.005159$ and the weighted mean of $t$ is $-0.213942$ (equal weights). Their product, $0.0011$, is smaller than the difference $0.0019$ between the uncentered and centered $m_0$ in Section~\ref{sec:shiftres}, because each model has its own mean residual and the two minima need not fall on the same model.
+
+\section{What is not shown}\label{sec:notshown}
+
+\begin{itemize}\setlength\itemsep{2pt}
+\item No restricted cohort (UK Biobank, HRS, ELSA, MIDUS) was used. NHANES 1999--2000 carries the general health question only in the household interview (HUQ010), not at the examination center (HSD010) as in later cycles, and CDC documentation notes that many participants gave different responses to the two versions. NHANES 2017--18 has median follow-up of 24 months.
+\item The sampling variability of the critical mixing fraction $r^*$ was not estimated (no cluster bootstrap of $r^*$). It is not known how much of the spread in Table~\ref{tab:shift} is sampling noise.
+\item The NHANES III interval is a person bootstrap that ignores clustering and is optimistic. The NHANES III table has no design information.
+\item The primary result in 2011--14 is marginal: the one-sided lower bound passes zero by $8\times10^{-6}$ ($t=1.702$ against $1.694$), the 60-month sensitivity is below zero, one cycle alone gives a gain near zero ($+0.000536$, SE $0.001259$), and calibration drift in that period is large. The recalibrated comparator is an in-sample diagnostic fitted to the test people, not an out-of-sample result. The eight-input panel is not the nine-input panel.
+\item The 27 log-loss failures belong to one scenario cell. They are one noisy cell, not 27 independent events, and the pattern in glucose, red cell distribution width and alkaline phosphatase was not specified in advance.
+\item The paired-death difference (253 against 142) has no independent cohort. The death counts belong to the greedy tie rule (Section~\ref{sec:pairs}): the matching used lies in the upper tail of the maximum matchings. The figure 229 and the shuffle result come from scripts supplied with the paper, not from the package's tables, and cover the pairing only. Matching on a clock that needs C-reactive protein is not possible in 2011--14; NHANES III is the cohort in which that clock was derived. The earlier and later splits and the 2015--16 row reuse cycles of the same table. For the restrictions to one survey unit, the 153 unit deletions and the two analyses with the KDM score we relied on the stored tables of the base package; the comparison of regenerated tables with stored outputs does not independently verify those analyses; the survey-unit reversal rests on a difference of 6 deaths in 561 pairs and on a larger difference in PhenoAge between the members. Neither the $p$-values of Table~\ref{tab:pairs} nor the share $6.3\times10^{-38}$ of maximum matchings is a measure of sampling uncertainty about a population.
+\item The permutation control, the centered-item shift quantities, the linked-mortality comparison, the recalibrated comparator, the check of the C-reactive protein scale, the alternative matching, the label shuffles, the reassignment of unit labels and the whole analysis of matched pairs are exploratory (Section~\ref{sec:frozen}). The definitions of the two primary tests were not registered with a date before the outcome comparison.
+\item The C-reactive protein variable is used as it appears in the compiled tables. NHANES 2015--16 reports a high-sensitivity assay and 2007--10 a conventional one; the compiled values are on one scale (Section~\ref{sec:models}), but the two assays are different measurements, and that difference bears on the 24-month rows of Tables~\ref{tab:orig} and~\ref{tab:shift}.
+\item Two primary tests were run and no multiplicity adjustment was made.
+\item Nothing here concerns treatment, causation, clinical use or the value of the item for a decision. The shift is a retrospective device for comparing scoring rules.
+\end{itemize}
+
+\section{Open problems}\label{sec:open}
+
+\begin{enumerate}\setlength\itemsep{4pt}
+\item \emph{What is the sampling distribution of $r^*$?} The ratio $m_0/(m_0-m_1)$ involves a minimum over models and a minimum over per-person choices. A cluster bootstrap under the survey design would give an interval. The argument stops at the minimum over $J$ models, which makes the delta method non-smooth, and at the per-person minimum, which depends on extremes of the model spread.
+\item \emph{What is the right origin for the item?} The weighted moment $s$ splits into a covariance and a term $\bar t\,\bar e$, and the centered and uncentered critical fractions differ by 0.08 to 0.36 across Table~\ref{tab:shift}. A population statement should not depend on whether health is coded 1--5, centered or standardized. We do not know an invariant version of the criterion that still gives a boundary in closed form.
+\item \emph{Is the item informative beyond the laboratory score in the population?} The first-order criterion is a sample statement, and a positive covariance with the residual can come from drift. A test in a cohort with the same assays and a calibrated base model, and ideally restricted-access cohorts with long follow-up, would show whether the covariance persists. The argument stops at calibration: without it the criterion cannot separate drift from information.
+\item \emph{What restriction on per-person choices makes the adversary realistic?} The box $\mathcal P_1$ lets each person take the most extreme model in the direction of the shift. A fitted personalized model satisfies additional constraints (smoothness in the inputs, a bounded complexity). We do not know a restriction under which the exact threshold exists in closed form. The argument stops at the product structure that makes the minimum separable.
+\item \emph{Does the first-order account extend to a fitted coefficient or to five levels of the item?} We analyzed a common shift with one coefficient fixed in advance. Refitting one coefficient on the training data, or one per level, gives a gain that is concave in the coefficient vector, but the first-order condition becomes a vector condition and the sharp boundary for mixtures is lost. The argument stops where the one-dimensional concavity argument of Proposition~\ref{prop:uniform} is no longer available.
+\end{enumerate}
+
+\section*{Acknowledgments}
+This research was carried out within the Math Brain program~\cite{MathBrainPaper,MathBrainRepo}, which is developed with Claude (Anthropic) and Codex (OpenAI) agents, and uses the Brain framework~\cite{BrainFramework}.
+
+\section*{Funding statement}
+Y.~Shmalo was supported by the European Research Council (ERC) under the European Union's Horizon Europe research and innovation program (grant agreement No.\ 101041711), by the Simons Foundation as part of the Collaboration on the Mathematical and Scientific Foundations of Deep Learning, by Convex Nexus Capital, by the Israel Science Foundation (grant numbers 2258/19 and 4101/25), and by the Axia BRAG Research Partnership.
+
+\section*{Competing interests}
+Y.~Shmalo holds equity in Convex Nexus Capital and has a management role there. Convex Nexus Capital is named in the funding statement above.
+
+\section*{Code and data availability}
+The programs and result tables of this paper are in the repository \url{https://github.com/yspennstate/self-rated-health-mortality-score}. Math Brain, a shared memory in which claims and proofs are recorded and looked up, is described at \url{https://github.com/yspennstate/math-brain-public}, and the Math Brain research atlas is at \url{https://yspennstate.github.io/math-brain/}.
+
+The analysis uses public files only. The BioAge repository \cite{bioagerepo} and the protobi/nhanes-continuous repository \cite{protobi} supply the compiled NHANES tables and the demographic files, and the National Center for Health Statistics supplies the public-use linked mortality files \cite{nchsmort}. The two commit identifiers, the URLs and the SHA-256 values of the ten source files are listed in the file \texttt{data/sources.csv} of the base package. The base package (code and 23 result tables) and the scripts and aggregate result tables of the two external tests, the recalibrated comparator, the permutation control, the check of the C-reactive protein scale, the alternative matching and label shuffles, and the checks of the theory are supplied as supplementary files with the manuscript. Person-level data are not included; they are the public files above and were processed on a separate machine.
+
+\section*{Declaration on the use of AI}
+The author chose the question and directed the work. These agents worked through Math Brain~\cite{MathBrainPaper,MathBrainRepo} on the Brain framework~\cite{BrainFramework}. The author takes full responsibility for every claim in this paper. Codex, an agent system of OpenAI, generated the code and the result tables of the base package, working as one lead agent with three subagents. The model version is not recorded in the package files. Claude Sonnet 5.5 of Anthropic ran the scripts and drafted the text in eleven sessions, each a single agent without helpers. One rebuilt the package from the pinned public inputs, wrote independent implementations of the ridge-logistic solver, the design-based interval, the AUC, Brier and log-loss routines, the pair matcher and the shift quantities, and ran the two external tests and the controls. One wrote the text, the two figures, the notation table and the derivations of Appendix~\ref{app:proofs}. The others compared the manuscript with the result tables, the package code and the references, recomputed numbers and ran numerical checks of the theory, and revised the text; one of them ran the recalibrated comparator for 2011--14, the check of the C-reactive protein scale, the alternative matching and the label shuffles of Section~\ref{sec:pairs}, and the last two were a referee-style reading of the manuscript against the files and the revision that followed it. One further session of Codex (OpenAI) audited the manuscript against the compiled PDF and the saved result files. Its model version is not recorded. Two sessions of a system recorded in no project file checked the pairing alone and read the manuscript. All computations were done in floating-point arithmetic in Python; the randomized checks of the theory used between 42 and 20,000 random instances per statement (Appendix~\ref{app:proofs}). No exact or symbolic arithmetic, proof assistant or Lean code was used, and the derivations were checked numerically and by direct algebra, not by a second author. The entries of the bibliography were compared with Europe PMC, Crossref or arXiv records; the full texts of three cited papers (Levine and coauthors, Kwon and Belsky, Kim and coauthors) were not read. Participant-level data were processed on a separate machine and are not included.
+
+\appendix
+\section{Derivations and numerical checks}\label{app:proofs}
+
+\paragraph{Identity \eqref{eq:gain}.}
+For $y=1$, $\log q-\log p=a t-\log Z$; for $y=0$, $1-q=(1-p)/Z$ and the difference is $-\log Z$. Summing gives \eqref{eq:gain}. It agreed with the direct log-loss difference on 2,000 random instances (largest error $4.8\times10^{-15}$).
+
+\paragraph{Proposition~\ref{prop:uniform}.}
+With $Z_i'(a)=p_it_i\E^{at_i}$ one finds $G'(a)=\sum_iw_it_i(y_i-q_i)$ since $p_i\E^{at_i}/Z_i=q_i$. Hence $G'(0)=s(p)$. Using $\mathrm dq_i/\mathrm da=t_iq_i(1-q_i)$,
+\[
+G''(a)=-\sum_iw_it_i^2q_i(1-q_i)\in\bigl[-\tfrac14V,\,0\bigr].
+\]
+Taylor's formula gives $G(a)\ge a s-a^2V/8$. If $s\le0$, concavity gives $G(a)\le a\,G'(0)=a s\le0$. For a family $\mathcal P$, every member improves at a common $a>0$ only if $s(p)>0$ for each, that is $m>0$ (the minimum over a compact set is attained); conversely $m>0$ and $a<8m/V$ give $G>0$ for each. In 1,500 random instances, 475 had $m>0$ with no failure of the step $8m/V$, and 1,025 had $m\le0$ with no escape from necessity.
+
+\paragraph{Proposition~\ref{prop:mix}.}
+$s(p)=\sum_iw_it_iy_i-\sum_iw_it_ip_i$ is affine in $p$, so its minimum over a convex hull is at a vertex and over a product of intervals is at $p_i=\max_jp^j_i$ for $t_i>0$ and $\min_jp^j_i$ for $t_i<0$. The set $(1-r)\mathcal P_0+r\mathcal P_1$ is a Minkowski sum, and the minimum of a linear functional over a Minkowski sum is the sum of the minima; this gives $(1-r)m_0+rm_1$ (the constant part of $s$ is counted once because $(1-r)+r=1$). It is positive if and only if $r<m_0/(m_0-m_1)$ when $m_0>0>m_1$. A linear-programming check on 400 random instances gave a largest difference of $2.6\times10^{-16}$. At 0.97 and 1.03 times the threshold (43 and 42 instances), the minimum of $G$ over the mixed set at the sufficient step was positive below the threshold, and above it every step $a>0$ failed at the linear-program minimizer, with no exception.
+
+\paragraph{Inequality \eqref{eq:tangent}.}
+$G(a,\sum_j\lambda_jp^j)=\sum_iw_i[a t_iy_i-\log\sum_j\lambda_jX_{ij}]$. By $\log X\le\log z+X/z-1$ the log term is at most $\log z_i+\sum_j\lambda_jX_{ij}/z_i-1$. The resulting bound is affine in $\lambda$, so its maximum over the simplex is at a vertex, which gives \eqref{eq:tangent}. With $z_i=X_{ij^*}$ the right side is $G_{j^*}-\delta$, $\delta=\max_j\sum_iw_i(X_{ij}/X_{ij^*}-1)$; it equals the smallest gain only when $\delta=0$. In 20,000 further random instances (steps $0.10$ and $\log4$) $\delta$ was positive in 3,590 and the inequality $G\ge G_{j^*}-\delta$ held for a random mixture in all of them. In the data $\delta$ is zero to within $10^{-12}$ at $a=0.10$. 600 instances with 300 random mixtures each showed no violation of \eqref{eq:tangent}. Example~\ref{ex:blend}: $\tfrac12\bigl[\log4-\log1.03\bigr]-\tfrac12\log3.37=0.070911$ for the first model and the same for the second by symmetry; the blend gives $\tfrac12\log4-\log2.2=-0.095310$.
+
+\paragraph{Personalized counterexample.}
+If $m_1<0$ then at the adversarial choice $G(a,p^*)\le a\,s(p^*)=a\,m_1<0$ for every $a>0$, by concavity. On 360 random instances with $m_0>0$ and $m_1<0$ the gain was always negative for $a$ between 0.001 and 50.
+
+\paragraph{Agreement with the base package.}
+Independent refits of the models agreed with the base package for $m_0$, $m_1$, $r^*$, the minimum gain and the personalized gain in all four of its evaluations to within $5\times10^{-12}$, and the tangent bound equalled the minimum gain with slack between 0 and $10^{-13}$.
+
+\begin{thebibliography}{99}
+\bibitem{mossey1982} J.~M. Mossey and E.~Shapiro. Self-rated health: a predictor of mortality among the elderly. \emph{American Journal of Public Health}, 72(8):800--808, 1982.
+\bibitem{idler1997} E.~L. Idler and Y.~Benyamini. Self-rated health and mortality: a review of twenty-seven community studies. \emph{Journal of Health and Social Behavior}, 38(1):21--37, 1997.
+\bibitem{desalvo2006} K.~B. DeSalvo, N.~Bloser, K.~Reynolds, J.~He and P.~Muntner. Mortality prediction with a single general self-rated health question: a meta-analysis. \emph{Journal of General Internal Medicine}, 21(3):267--275, 2006.
+\bibitem{kim2019} M.~P. Kim, A.~Ghorbani and J.~Zou. Multiaccuracy: black-box post-processing for fairness in classification. In \emph{Proceedings of the 2019 AAAI/ACM Conference on AI, Ethics, and Society}, pages 247--254, 2019. doi:10.1145/3306618.3314287. arXiv:1805.12317.
+\bibitem{barger2016} S.~D. Barger, M.~R. Cribbet and M.~F. Muldoon. Participant-reported health status predicts cardiovascular and all-cause mortality independent of established and nontraditional biomarkers: evidence from a representative US sample. \emph{Journal of the American Heart Association}, 5(9):e003741, 2016.
+\bibitem{steyerberg2010} E.~W. Steyerberg, A.~J. Vickers, N.~R. Cook, et al. Assessing the performance of prediction models: a framework for traditional and novel measures. \emph{Epidemiology}, 21(1):128--138, 2010.
+\bibitem{levine2018} M.~E. Levine, A.~T. Lu, A.~Quach, et al. An epigenetic biomarker of aging for lifespan and healthspan. \emph{Aging (Albany NY)}, 10(4):573--591, 2018.
+\bibitem{kwon2021} D.~Kwon and D.~W. Belsky. A toolkit for quantification of biological age from blood chemistry and organ function test data: BioAge. \emph{GeroScience}, 43(6):2795--2808, 2021.
+\bibitem{gneiting2007} T.~Gneiting and A.~E. Raftery. Strictly proper scoring rules, prediction, and estimation. \emph{Journal of the American Statistical Association}, 102(477):359--378, 2007.
+\bibitem{hoerl1970} A.~E. Hoerl and R.~W. Kennard. Ridge regression: biased estimation for nonorthogonal problems. \emph{Technometrics}, 12(1):55--67, 1970.
+\bibitem{nchsmort} National Center for Health Statistics. Public-use linked mortality files, 2019 release. \url{https://www.cdc.gov/nchs/data-linkage/mortality-public.htm}.
+\bibitem{nhanesc} National Center for Health Statistics. National Health and Nutrition Examination Survey, continuous NHANES, 1999--2016: questionnaires, datasets and documentation. \url{https://wwwn.cdc.gov/nchs/nhanes/default.aspx}.
+\bibitem{nhanes3} National Center for Health Statistics. Third National Health and Nutrition Examination Survey (NHANES III), 1988--94: documentation and data files. \url{https://wwwn.cdc.gov/nchs/nhanes/nhanes3/default.aspx}.
+\bibitem{bioagerepo} D.~Kwon. BioAge, R package and compiled NHANES tables, repository dayoonkwon/BioAge, accessed 26 December 2026, commit 997d22d1b32ca2489f74c15ad27fbb0940ddba33. \url{https://github.com/dayoonkwon/BioAge}.
+\bibitem{protobi} protobi/nhanes-continuous, Demographics files DEMO\_B to DEMO\_I, accessed 26 December 2026, commit 06ceda0574932c496c95faffda5bd2d091cd9705. \url{https://github.com/protobi/nhanes-continuous}.
+\bibitem{MathBrainRepo} Y. Shmalo, \emph{Math research brain}, public description of the method, 2026. \url{https://github.com/yspennstate/math-brain-public}
+\bibitem{MathBrainPaper} Y. Shmalo, \emph{Math Brain: shared, auditable memory for multi-agent mathematical research}, 2026. \url{https://doi.org/10.5281/zenodo.24156239}, \url{https://github.com/yspennstate/math-brain-shared-auditable-memory}
+\bibitem{BrainFramework} Y. Shmalo, \emph{Brain Framework}, public description of the method, 2026. \url{https://github.com/yspennstate/brain-framework-public}
+\end{thebibliography}
+
+\clearpage
+\section*{Table of notation}\label{sec:notation}
+\setlength{\tabcolsep}{9pt}
+\addcontentsline{toc}{section}{Table of notation}
+
+\noindent Section links lead to the section that uses the symbol; definition links lead to the equation, proposition or table that introduces it. Page numbers refer to the definition.
+
+\input{notation_v2.tex}
+
+\end{document}
